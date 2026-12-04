@@ -18,6 +18,8 @@ public class CircularStatusView extends View {
 
     public int batteryLevel = 91;
     public boolean isCharging = false;
+    /** System battery saver is active. The battery stroke uses a warm amber color. */
+    public boolean powerSaveMode = false;
     public boolean wifiConnected = false;
     public int wifiLevel = 0;
 
@@ -49,6 +51,11 @@ public class CircularStatusView extends View {
 
     private float chargeAnimFraction = 1f;
     private ValueAnimator chargeAnimator;
+    private float displayedBatteryLevel = 91f;
+    private boolean hasBatteryLevel = false;
+    private ValueAnimator batteryLevelAnimator;
+    private float wifiVisibility = 0f;
+    private ValueAnimator wifiAnimator;
 
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -84,6 +91,77 @@ public class CircularStatusView extends View {
             stopChargeAnimation();
         }
         invalidate();
+    }
+
+    /**
+     * Smooth the perimeter progress instead of letting broadcasts make the stroke jump.
+     * The first system value is applied directly so a newly attached status bar does not
+     * animate from the placeholder level.
+     */
+    public void setBatteryLevel(int level) {
+        int safeLevel = Math.max(0, Math.min(100, level));
+        batteryLevel = safeLevel;
+        if (!hasBatteryLevel) {
+            hasBatteryLevel = true;
+            displayedBatteryLevel = safeLevel;
+            invalidate();
+            return;
+        }
+        if (Math.round(displayedBatteryLevel) == safeLevel) {
+            invalidate();
+            return;
+        }
+        if (batteryLevelAnimator != null) batteryLevelAnimator.cancel();
+        batteryLevelAnimator = ValueAnimator.ofFloat(displayedBatteryLevel, safeLevel);
+        batteryLevelAnimator.setDuration(280);
+        batteryLevelAnimator.setInterpolator(new DecelerateInterpolator());
+        batteryLevelAnimator.addUpdateListener(anim -> {
+            displayedBatteryLevel = (float) anim.getAnimatedValue();
+            invalidate();
+        });
+        batteryLevelAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                displayedBatteryLevel = safeLevel;
+                batteryLevelAnimator = null;
+                invalidate();
+            }
+        });
+        batteryLevelAnimator.start();
+    }
+
+    public void setPowerSaveMode(boolean enabled) {
+        if (powerSaveMode == enabled) return;
+        powerSaveMode = enabled;
+        invalidate();
+    }
+
+    /** Fades the Wi-Fi glyph in and out; an off radio finishes at true absence. */
+    public void setWifiState(boolean connected, int level) {
+        float target = connected ? 1f : 0f;
+        wifiConnected = connected;
+        if (connected) wifiLevel = Math.max(0, Math.min(4, level));
+        if (Math.abs(wifiVisibility - target) < 0.01f) {
+            wifiVisibility = target;
+            invalidate();
+            return;
+        }
+        if (wifiAnimator != null) wifiAnimator.cancel();
+        wifiAnimator = ValueAnimator.ofFloat(wifiVisibility, target);
+        wifiAnimator.setDuration(180);
+        wifiAnimator.setInterpolator(new DecelerateInterpolator());
+        wifiAnimator.addUpdateListener(anim -> {
+            wifiVisibility = (float) anim.getAnimatedValue();
+            invalidate();
+        });
+        wifiAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                wifiVisibility = target;
+                if (!connected) wifiLevel = 0;
+                wifiAnimator = null;
+                invalidate();
+            }
+        });
+        wifiAnimator.start();
     }
 
     private void startChargeAnimationOnce() {
@@ -129,6 +207,14 @@ public class CircularStatusView extends View {
         if (chargeAnimator != null) {
             chargeAnimator.cancel();
             chargeAnimator = null;
+        }
+        if (batteryLevelAnimator != null) {
+            batteryLevelAnimator.cancel();
+            batteryLevelAnimator = null;
+        }
+        if (wifiAnimator != null) {
+            wifiAnimator.cancel();
+            wifiAnimator = null;
         }
         super.onDetachedFromWindow();
     }
@@ -186,6 +272,14 @@ public class CircularStatusView extends View {
         int col = lookupSystemColor(resNames);
         if (col != 0) return col;
         return isDarkIcons ? Color.parseColor("#BA1A1A") : Color.parseColor("#FF897D");
+    }
+
+    /** High-contrast amber, deliberately distinct from the low-battery error red. */
+    private int resolvePowerSaveAmber() {
+        // On a light status bar, icons need the darker shade; on a dark bar, use the warm light shade.
+        return isDarkColor(tintColor)
+                ? Color.parseColor("#C46A00")
+                : Color.parseColor("#FFC04D");
     }
 
     private int lookupSystemColor(String[] names) {
@@ -308,13 +402,15 @@ public class CircularStatusView extends View {
         }
         float totalLen = seg1Len + seg2Len;
 
-        float clampedPct = Math.max(0f, Math.min(1f, batteryLevel / 100f));
+        float clampedPct = Math.max(0f, Math.min(1f, displayedBatteryLevel / 100f));
         float targetLen = totalLen * clampedPct;
-        // 电量条颜色优先级：充电莫奈浅色 > 低于自定义阈值时的莫奈规范红 > 默认前景色
+        // 颜色优先级：充电 > 省电暖橙 > 低电量红 > 默认前景色。
+        // 省电不是故障状态，因此不能复用低电量红。
         boolean isLowBattRed = (lowBattThreshold > 0 && batteryLevel <= lowBattThreshold);
         int activeBarColor = isCharging
                 ? resolveMonetColor()
-                : (isLowBattRed ? resolveMonetErrorRed() : tintColor);
+                : (powerSaveMode ? resolvePowerSaveAmber()
+                : (isLowBattRed ? resolveMonetErrorRed() : tintColor));
         float drawLen = isCharging ? (targetLen * chargeAnimFraction) : targetLen;
 
         if (drawLen > 0f) {
@@ -350,7 +446,10 @@ public class CircularStatusView extends View {
                     hasSim2 && sim2Roam, dotSpacing, dotRadius, metaTextSize);
         }
 
-        drawWifiIcon(canvas, wifiCx, cy, h * 0.48f, wifiConnected, wifiLevel, vpnAccentColor, strokeW);
+        // Wi-Fi off is absence, not a weak signal: leave the capsule clean instead of showing a dim glyph.
+        if (wifiVisibility > 0.01f) {
+            drawWifiIcon(canvas, wifiCx, cy, h * 0.48f, true, wifiLevel, vpnAccentColor, strokeW, wifiVisibility);
+        }
 
         // 电量数字：仅跟随状态栏黑白反色（tintColor），不再因低电量变色
         String batText = String.valueOf(batteryLevel);
@@ -384,10 +483,13 @@ public class CircularStatusView extends View {
     }
 
     private void drawWifiIcon(Canvas canvas, float cx, float cy, float size,
-                              boolean connected, int level, int vpnAccentColor, float restoreStrokeW) {
+                              boolean connected, int level, int vpnAccentColor, float restoreStrokeW,
+                              float alpha) {
         int activeCol = connected ? (vpnOnWifi ? vpnAccentColor : tintColor)
                 : adjustAlpha(tintColor, 0.38f);
         int dimCol = adjustAlpha(tintColor, 0.38f);
+        activeCol = adjustAlpha(activeCol, alpha);
+        dimCol = adjustAlpha(dimCol, alpha);
 
         float dotY = cy + size * 0.34f;
         fillPaint.setColor((connected && level >= 1) ? activeCol : dimCol);

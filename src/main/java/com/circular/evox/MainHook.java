@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.telephony.*;
 import android.view.Gravity;
@@ -1008,10 +1009,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     if (level >= 0 && scale > 0) {
                         final int pct = (level * 100) / scale;
                         view.post(() -> {
-                            if (view.batteryLevel != pct) {
-                                view.batteryLevel = pct;
-                                view.invalidate();
-                            }
+                            view.setBatteryLevel(pct);
                         });
                     }
                     boolean charging = (status == BatteryManager.BATTERY_STATUS_CHARGING ||
@@ -1019,6 +1017,24 @@ public class MainHook implements IXposedHookLoadPackage {
                     view.post(() -> view.setChargingState(charging));
                 }
             }, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+
+            // Battery saver is independent from charging and low-battery state.  Keep it
+            // observable so the capsule can use its dedicated amber treatment immediately.
+            final PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            final Runnable updatePowerSave = () -> {
+                boolean enabled = false;
+                try { enabled = powerManager != null && powerManager.isPowerSaveMode(); }
+                catch (Throwable ignored) {}
+                final boolean current = enabled;
+                view.post(() -> view.setPowerSaveMode(current));
+            };
+            updatePowerSave.run();
+            IntentFilter powerSaveFilter = new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            context.registerReceiver(new BroadcastReceiver() {
+                @Override public void onReceive(Context ctx, Intent intent) {
+                    updatePowerSave.run();
+                }
+            }, powerSaveFilter);
 
             // 2. Wi-Fi 连接与强度监听
             ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -1028,17 +1044,17 @@ public class MainHook implements IXposedHookLoadPackage {
             cm.registerNetworkCallback(req, new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    view.post(() -> { view.wifiConnected = true; view.invalidate(); });
+                    view.post(() -> view.setWifiState(true, view.wifiLevel));
                 }
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
                     int rssi = caps.getSignalStrength();
                     int lvl = (rssi != SignalStrength.INVALID) ? wm.calculateSignalLevel(rssi) : 4;
-                    view.post(() -> { view.wifiConnected = true; view.wifiLevel = lvl; view.invalidate(); });
+                    view.post(() -> view.setWifiState(true, lvl));
                 }
                 @Override
                 public void onLost(Network network) {
-                    view.post(() -> { view.wifiConnected = false; view.wifiLevel = 0; view.invalidate(); });
+                    view.post(() -> view.setWifiState(false, 0));
                 }
             });
 

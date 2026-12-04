@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -253,6 +254,10 @@ public class SettingsActivity extends Activity {
         subLp.bottomMargin = dp(16);
         root.addView(subtitle, subLp);
 
+        // A real rendering of the status-bar object makes the configuration page
+        // immediately legible instead of asking people to infer the result from text.
+        root.addView(createCapsulePreview(), cardLp());
+
         // 状态与磁贴同步卡片
         LinearLayout statusCard = createCard();
         LinearLayout statusRow = new LinearLayout(this);
@@ -359,9 +364,9 @@ public class SettingsActivity extends Activity {
         root.addView(createSectionHeader("视觉行为说明"), sectionLp());
         LinearLayout infoCard = createCard();
         TextView infoText = new TextView(this);
-        infoText.setText("• 信号点阵：5G 以 5 颗点显示，4G 及其他网络以 4 颗点显示；无卡时底边保留 4 颗暗点。\n"
-                + "• 电量条与数字：充电时外框使用系统浅莫奈取色并播放延伸动画；低于自定义阈值时外框变为莫奈规范红；电量数字仅随状态栏黑白反色。\n"
-                + "• 虚拟专用网络连接指示：在线时自动将对应通道的 Wi-Fi 或蜂窝信号点阵染为较充电条略深的系统莫奈取色，并隐藏原生状态栏钥匙图标。\n"
+        infoText.setText("• Wi‑Fi：已连接时显示，关闭或断开后不占用胶囊内的视觉空间。\n"
+                + "• 电量条与数字：充电时以系统取色连续延伸；省电模式显示暖橙黄色；低于自定义阈值时显示红色。电量数字始终随状态栏黑白反色。\n"
+                + "• 虚拟专用网络连接指示：在线时自动将对应通道的 Wi‑Fi 或蜂窝信号点阵染为系统取色，并隐藏原生状态栏钥匙图标。\n"
                 + "• 快捷磁贴联动：将手势设为「改变指定快捷磁贴状态」即可自动读取快捷面板磁贴或手动指定 Spec。");
         infoText.setTextColor(colorTextSecondary);
         infoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -424,6 +429,47 @@ public class SettingsActivity extends Activity {
 
     private String formatThreshold(int v) {
         return v <= 0 ? "已关闭" : (v + "%");
+    }
+
+    private View createCapsulePreview() {
+        LinearLayout preview = createCard();
+
+        TextView label = new TextView(this);
+        label.setText("状态栏预览");
+        label.setTextColor(colorTextSecondary);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        preview.addView(label);
+
+        FrameLayout statusStrip = new FrameLayout(this);
+        GradientDrawable stripBg = new GradientDrawable();
+        stripBg.setColor(Color.parseColor("#1B1B1F"));
+        stripBg.setCornerRadius(dp(14));
+        statusStrip.setBackground(stripBg);
+        LinearLayout.LayoutParams stripLp = matchWrap();
+        stripLp.topMargin = dp(10);
+        statusStrip.setLayoutParams(stripLp);
+
+        CircularStatusView capsule = new CircularStatusView(this);
+        capsule.widthDp = 100f;
+        capsule.heightDp = 45f;
+        capsule.tintColor = Color.WHITE;
+        capsule.setBatteryLevel(68);
+        capsule.setWifiState(true, 4);
+        capsule.sim1Level = 4;
+        capsule.sim2Level = 3;
+        capsule.sim1Is5G = true;
+        FrameLayout.LayoutParams capsuleLp = new FrameLayout.LayoutParams(dp(100), dp(45), Gravity.CENTER);
+        statusStrip.addView(capsule, capsuleLp);
+        preview.addView(statusStrip);
+
+        TextView hint = new TextView(this);
+        hint.setText("显示会随系统背景、网络与电源状态自动适配");
+        hint.setTextColor(colorTextSecondary);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams hintLp = matchWrap();
+        hintLp.topMargin = dp(8);
+        preview.addView(hint, hintLp);
+        return preview;
     }
 
     private TextView addGestureRow(LinearLayout parent, String title, String hint, Runnable onClick) {
