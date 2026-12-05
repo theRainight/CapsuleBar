@@ -8,6 +8,9 @@ D8_JAR="${D8_JAR:-$HOME/android-sdk/cmdline-tools/latest/lib/r8.jar}"
 AAPT2="${AAPT2:-$(command -v aapt2 || ls -d "$HOME"/android-sdk/build-tools/*/aapt2 2>/dev/null | tail -n 1)}"
 ZIPALIGN="${ZIPALIGN:-$(command -v zipalign || ls -d "$HOME"/android-sdk/build-tools/*/zipalign 2>/dev/null | tail -n 1)}"
 APKSIGNER="${APKSIGNER:-$(command -v apksigner || ls -d "$HOME"/android-sdk/build-tools/*/apksigner 2>/dev/null | tail -n 1)}"
+KS="${KS:-$HOME/signing/debug_statusbar.keystore}"
+KS_ALIAS="${KS_ALIAS:-androiddebugkey}"
+KS_PASS="${KS_PASS:-android}"
 VER="${VER:-v47}"
 OUT_APK="CapsuleBar-$VER.apk"
 
@@ -49,12 +52,19 @@ zip -q -r -X ../unsigned.apk classes.dex assets/
 cd ..
 
 echo "▶ [5/6] zipalign + 签名"
+if [ ! -f "$KS" ]; then
+    echo "  未找到 keystore，自动生成: $KS"
+    mkdir -p "$(dirname "$KS")"
+    keytool -genkeypair -v -keystore "$KS" -storepass "$KS_PASS" -alias "$KS_ALIAS" \
+        -keypass "$KS_PASS" -keyalg RSA -keysize 2048 -validity 10000 \
+        -dname "CN=CircularEvoX, OU=Android, O=EvoX, L=Local, ST=Local, C=CN"
+fi
 "$ZIPALIGN" -f -p 4 unsigned.apk aligned.apk
 "$ZIPALIGN" -c -p 4 aligned.apk
 "$APKSIGNER" sign \
-    --ks ../signing/debug_statusbar.keystore \
-    --ks-key-alias androiddebugkey \
-    --ks-pass pass:android --key-pass pass:android \
+    --ks "$KS" \
+    --ks-key-alias "$KS_ALIAS" \
+    --ks-pass pass:"$KS_PASS" --key-pass pass:"$KS_PASS" \
     --out "$OUT_APK" aligned.apk
 
 echo "▶ [6/6] 验签"

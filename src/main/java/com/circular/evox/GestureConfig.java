@@ -28,6 +28,8 @@ public final class GestureConfig {
     public static final String KEY_HAPTIC_ENABLED = "haptic_enabled";
     public static final String KEY_TOAST_ENABLED = "toast_enabled";
     public static final String KEY_LOW_BATT_THRESHOLD = "low_batt_threshold";
+    public static final String KEY_CAPSULE_WIDTH_DP = "capsule_width_dp";
+    public static final String KEY_CAPSULE_HEIGHT_DP = "capsule_height_dp";
 
     // 手势动作 ID
     public static final String ACTION_NONE = "none";
@@ -50,6 +52,14 @@ public final class GestureConfig {
     public static final String DEFAULT_TAP_ACTION = ACTION_MOBILE_DATA;
     public static final String DEFAULT_LONG_ACTION = ACTION_POWER_SAVE;
     public static final int DEFAULT_LOW_BATT_THRESHOLD = 20;
+
+    // 胶囊尺寸（单位 dp）：宽度 40~96，高度 18~40；默认值保持 v47 原始视觉比例
+    public static final float DEFAULT_CAPSULE_WIDTH_DP = 50f;
+    public static final float DEFAULT_CAPSULE_HEIGHT_DP = 22.5f;
+    public static final float MIN_CAPSULE_WIDTH_DP = 40f;
+    public static final float MAX_CAPSULE_WIDTH_DP = 96f;
+    public static final float MIN_CAPSULE_HEIGHT_DP = 18f;
+    public static final float MAX_CAPSULE_HEIGHT_DP = 40f;
 
     public static final String[] ACTION_VALUES = new String[]{
             ACTION_NONE,
@@ -98,6 +108,8 @@ public final class GestureConfig {
     public boolean hapticEnabled = true;
     public boolean toastEnabled = true;
     public int lowBattThreshold = DEFAULT_LOW_BATT_THRESHOLD;
+    public float capsuleWidthDp = DEFAULT_CAPSULE_WIDTH_DP;
+    public float capsuleHeightDp = DEFAULT_CAPSULE_HEIGHT_DP;
 
     public static String getActionLabel(String action) {
         if (action == null) return ACTION_LABELS[0];
@@ -152,6 +164,12 @@ public final class GestureConfig {
         if (intent.hasExtra(KEY_LOW_BATT_THRESHOLD)) {
             lowBattThreshold = clampThreshold(intent.getIntExtra(KEY_LOW_BATT_THRESHOLD, DEFAULT_LOW_BATT_THRESHOLD));
         }
+        if (intent.hasExtra(KEY_CAPSULE_WIDTH_DP)) {
+            capsuleWidthDp = clampWidthDp(intent.getFloatExtra(KEY_CAPSULE_WIDTH_DP, DEFAULT_CAPSULE_WIDTH_DP));
+        }
+        if (intent.hasExtra(KEY_CAPSULE_HEIGHT_DP)) {
+            capsuleHeightDp = clampHeightDp(intent.getFloatExtra(KEY_CAPSULE_HEIGHT_DP, DEFAULT_CAPSULE_HEIGHT_DP));
+        }
     }
 
     public void writeToIntent(Intent intent) {
@@ -164,10 +182,22 @@ public final class GestureConfig {
         intent.putExtra(KEY_HAPTIC_ENABLED, hapticEnabled);
         intent.putExtra(KEY_TOAST_ENABLED, toastEnabled);
         intent.putExtra(KEY_LOW_BATT_THRESHOLD, clampThreshold(lowBattThreshold));
+        intent.putExtra(KEY_CAPSULE_WIDTH_DP, clampWidthDp(capsuleWidthDp));
+        intent.putExtra(KEY_CAPSULE_HEIGHT_DP, clampHeightDp(capsuleHeightDp));
     }
 
     public static int clampThreshold(int v) {
         return Math.max(0, Math.min(50, v));
+    }
+
+    public static float clampWidthDp(float v) {
+        if (Float.isNaN(v)) return DEFAULT_CAPSULE_WIDTH_DP;
+        return Math.max(MIN_CAPSULE_WIDTH_DP, Math.min(MAX_CAPSULE_WIDTH_DP, v));
+    }
+
+    public static float clampHeightDp(float v) {
+        if (Float.isNaN(v)) return DEFAULT_CAPSULE_HEIGHT_DP;
+        return Math.max(MIN_CAPSULE_HEIGHT_DP, Math.min(MAX_CAPSULE_HEIGHT_DP, v));
     }
 
     private static String nonNull(String s, String fallback) {

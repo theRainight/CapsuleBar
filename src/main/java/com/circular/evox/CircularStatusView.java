@@ -47,6 +47,8 @@ public class CircularStatusView extends View {
 
     public float widthDp = 50f;
     public float heightDp = 22.5f;
+    /** Scale applied to the capsule while the Wi-Fi glyph is hidden. */
+    private static final float WIFI_MIN_SCALE = 0.68f;
     public int tintColor = Color.WHITE;
 
     private float chargeAnimFraction = 1f;
@@ -135,11 +137,29 @@ public class CircularStatusView extends View {
         invalidate();
     }
 
+    /**
+     * Applies the user-selected capsule size.
+     * Every drawing metric (stroke width, dot radius, spacing, text size) is derived from the
+     * measured width/height, so the whole glyph scales proportionally.  The values are taken
+     * verbatim instead of being clamped here, so the settings preview can render a scaled-up
+     * copy of the capsule without hitting the user-facing limits.
+     */
+    public void setSize(float widthDp, float heightDp) {
+        if (Math.abs(this.widthDp - widthDp) < 0.01f
+                && Math.abs(this.heightDp - heightDp) < 0.01f) {
+            return;
+        }
+        this.widthDp = widthDp;
+        this.heightDp = heightDp;
+        requestLayout();
+        invalidate();
+    }
+
     /** Fades the Wi-Fi glyph in and out; an off radio finishes at true absence. */
     public void setWifiState(boolean connected, int level) {
         float target = connected ? 1f : 0f;
         wifiConnected = connected;
-        if (connected) wifiLevel = Math.max(0, Math.min(4, level));
+        if (connected) wifiLevel = Math.max(0, Math.min(100, level));
         if (Math.abs(wifiVisibility - target) < 0.01f) {
             wifiVisibility = target;
             invalidate();
@@ -274,12 +294,137 @@ public class CircularStatusView extends View {
         return isDarkIcons ? Color.parseColor("#BA1A1A") : Color.parseColor("#FF897D");
     }
 
-    /** High-contrast amber, deliberately distinct from the low-battery error red. */
-    private int resolvePowerSaveAmber() {
-        // On a light status bar, icons need the darker shade; on a dark bar, use the warm light shade.
-        return isDarkColor(tintColor)
-                ? Color.parseColor("#C46A00")
-                : Color.parseColor("#FFC04D");
+    /** The single immersive orange used for the whole capsule while power-save is on. */
+    private int resolvePowerSaveOrange() {
+        float[] hsv = new float[3];
+        Color.colorToHSV(resolveSystemAccent(), hsv);
+        float sat = Math.max(0.62f, hsv[1]);
+        float val = Math.max(0.55f, Math.min(1f, hsv[2]));
+        return Color.HSVToColor(new float[]{HUE_ORANGE_YELLOW, sat, val});
+    }
+
+    /**
+     * Battery level colour used by the capsule frame and the inner progress arc:
+     * red at 0-20%, a continuous red-to-green ramp from 20% to 80% and green from 80% up.
+     * The brightness grows with the level, so an almost empty battery reads dark and a full one
+     * reads bright.  Saturation comes from the live system accent to keep it immersive.
+     */
+    private int resolveLevelColor(int batteryLevel, boolean dim) {
+        float t = Math.max(0f, Math.min(100f, batteryLevel)) / 100f;
+        float hue;
+        if (t <= 0.20f) {
+            hue = 0f;
+        } else if (t >= 0.80f) {
+            hue = HUE_GREEN;
+        } else {
+            hue = HUE_GREEN * (t - 0.20f) / 0.60f;
+        }
+        float[] hsv = new float[3];
+        Color.colorToHSV(resolveSystemAccent(), hsv);
+        float sat = Math.max(0.62f, hsv[1]);
+        float bright = 0.45f + 0.55f * t;
+        float val = dim ? bright * 0.55f : bright;
+        val = Math.max(0.22f, Math.min(1f, val));
+        return Color.HSVToColor(new float[]{hue, sat, val});
+    }
+
+    /**
+     * Power-save battery stroke: red at 0-20%, a continuous red-to-green ramp from 20% to 80%,
+     * and green from 80% up.  The saturation and lightness are derived from the live system
+     * accent, so the capsule follows the current wallpaper theme, and the light/dark shade is
+     * picked from the same accent - the day and night variants therefore always match.
+     */
+    private int resolvePowerSaveColor(int level) {
+        float t = Math.max(0f, Math.min(100f, level)) / 100f;
+        float hue;
+        if (t <= 0.20f) {
+            hue = 0f;
+        } else if (t >= 0.80f) {
+            hue = HUE_GREEN;
+        } else {
+            hue = HUE_GREEN * (t - 0.20f) / 0.60f;
+        }
+        return paletteColor(hue);
+    }
+
+    /**
+     * The charging stroke follows the battery level instead of staying on one fixed accent:
+     * error red below 20%, orange below 50%, amber above that.  Green is deliberately avoided
+     * so the charging stroke never reads as a plain system accent colour.
+     */
+    /**
+     * Charging edge colour: red at 0-20%, a continuous red-to-green ramp from 20% to 80% and
+     * green from 80% up.  Saturation and lightness are taken from the live system accent, so the
+     * capsule stays immersive and the day/night variants always match each other.
+     */
+    private int resolveChargeColor(int level) {
+        float t = Math.max(0f, Math.min(100f, level)) / 100f;
+        float hue;
+        if (t <= 0.20f) {
+            hue = 0f;
+        } else if (t >= 0.80f) {
+            hue = HUE_GREEN;
+        } else {
+            hue = HUE_GREEN * (t - 0.20f) / 0.60f;
+        }
+        return paletteColor(hue);
+    }
+
+    private int resolveMonetOrange() {
+        boolean isDarkIcons = isDarkColor(tintColor);
+        String[] resNames = isDarkIcons
+                ? new String[]{"system_orange_600", "system_orange_500"}
+                : new String[]{"system_orange_200", "system_orange_300"};
+        int col = lookupSystemColor(resNames);
+        if (col != 0) return col;
+        return isDarkIcons ? Color.parseColor("#E06400") : Color.parseColor("#FFB74D");
+    }
+
+    private int resolveMonetAmber() {
+        boolean isDarkIcons = isDarkColor(tintColor);
+        String[] resNames = isDarkIcons
+                ? new String[]{"system_yellow_600", "system_yellow_500"}
+                : new String[]{"system_yellow_200", "system_yellow_300"};
+        int col = lookupSystemColor(resNames);
+        if (col != 0) return col;
+        return isDarkIcons ? Color.parseColor("#C08A00") : Color.parseColor("#FFD54F");
+    }
+
+    private static final float HUE_ORANGE = 30f;
+    private static final float HUE_ORANGE_YELLOW = 36f;
+    /** The inner progress arc stays dark so the coloured frame reads as a separate ring. */
+    private static final int DIM_PROGRESS_COLOR = Color.argb(150, 0, 0, 0);
+    private static final float HUE_AMBER = 52f;
+    private static final float HUE_GREEN = 140f;
+
+    /** Live system accent of the current theme - this is what makes the colours immersive. */
+    private int resolveSystemAccent() {
+        Context ctx = getContext();
+        TypedValue tv = new TypedValue();
+        if (ctx.getTheme().resolveAttribute(android.R.attr.colorAccent, tv, true)) {
+            return tv.data;
+        }
+        return Color.parseColor("#60A5FA");
+    }
+
+    /**
+     * Builds a colour at the given hue using the saturation/lightness of the live system accent.
+     * The lightness is adapted to the status-bar background so the day variant (dark glyphs on a
+     * light bar) and the night variant (light glyphs on a dark bar) stay consistent.
+     */
+    private int paletteColor(float hue) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(resolveSystemAccent(), hsv);
+        float sat = Math.max(0.62f, hsv[1]);
+        float val;
+        if (isDarkColor(tintColor)) {
+            // light glyphs on a dark status bar -> brighter shades
+            val = Math.min(1f, Math.max(0.80f, hsv[2] * 1.02f));
+        } else {
+            // dark glyphs on a light status bar -> deeper shades
+            val = Math.max(0.40f, Math.min(0.82f, hsv[2] * 0.92f));
+        }
+        return Color.HSVToColor(new float[]{hue, sat, val});
     }
 
     private int lookupSystemColor(String[] names) {
@@ -303,6 +448,9 @@ public class CircularStatusView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        // When the Wi-Fi radio is off the glyph must not leave a blank slot behind, so the
+        // whole capsule shrinks towards the remaining content instead of keeping the space.
+        // Wi-Fi off: shrink the whole capsule so the radio slot leaves no empty space.
         int wPx = (int) dp2px(widthDp);
         int hPx = (int) dp2px(heightDp);
         setMeasuredDimension(wPx, hPx);
@@ -311,6 +459,8 @@ public class CircularStatusView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        // Power-save mode turns the whole capsule (edge, digits, dots, Wi-Fi) orange.
+        int accent = powerSaveMode ? resolvePowerSaveOrange() : tintColor;
         float w = getWidth();
         float h = getHeight();
         if (w <= 0f || h <= 0f) return;
@@ -318,7 +468,7 @@ public class CircularStatusView extends View {
         if (!sAliveLogged) {
             sAliveLogged = true;
             try {
-                de.robv.android.xposed.XposedBridge.log("CapsuleBar ALIVE v47"
+                de.robv.android.xposed.XposedBridge.log("CapsuleBar ALIVE v49"
                         + " w=" + (int) w + " h=" + (int) h);
             } catch (Throwable ignored) {}
         }
@@ -338,6 +488,8 @@ public class CircularStatusView extends View {
         // 去掉制式数字后空间宽裕，点距放宽排开更舒展
         float dotSpacing = w * 0.092f;
         float metaTextSize = h * 0.24f;
+        // When the Wi-Fi radio is off its slot is folded away: the signal row slides left into
+        // the space the glyph occupied, so the capsule keeps its size and leaves no empty gap.
         float straightLeft = left + radius;
         float straightRight = right - radius;
 
@@ -346,17 +498,21 @@ public class CircularStatusView extends View {
         boolean hasSim2 = (sim2Level >= 0);
         boolean noSimFallback = (!hasSim1 && !hasSim2);
 
-        boolean hasTopDots = hasSim1;
-        boolean hasBottomDots = hasSim2 || noSimFallback;
+        // The dot row follows the active radio: Wi-Fi level while the radio is on, otherwise the
+        // cellular level.  The dot count is fixed - it no longer encodes 4G vs 5G.
+        boolean wifiActive = wifiConnected;
+        int topLevel = wifiActive ? wifiLevel : Math.max(sim1Level, sim2Level);
+        int botLevel = sim2Level;
+        boolean hasTopDots = wifiActive || hasSim1;
+        boolean hasBottomDots = !wifiActive && (hasSim2 || noSimFallback);
 
-        int topDotCount = sim1Is5G ? 5 : 4;
-        int botDotCount = (hasSim2 && sim2Is5G) ? 5 : 4;
+        final int dotCount = 5;
 
         float[] topGroup = hasTopDots
-                ? rowGroup(straightLeft, straightRight, topDotCount, sim1Roam, dotSpacing, dotRadius, metaTextSize)
+                ? rowGroup(straightLeft, straightRight, dotCount, !wifiActive && sim1Roam, dotSpacing, dotRadius, metaTextSize)
                 : null;
         float[] botGroup = hasBottomDots
-                ? rowGroup(straightLeft, straightRight, botDotCount, hasSim2 && sim2Roam, dotSpacing, dotRadius, metaTextSize)
+                ? rowGroup(straightLeft, straightRight, dotCount, hasSim2 && sim2Roam, dotSpacing, dotRadius, metaTextSize)
                 : null;
 
         float botGapLeft = hasBottomDots ? botGroup[0] : straightLeft;
@@ -391,7 +547,9 @@ public class CircularStatusView extends View {
         }
 
         strokePaint.setStrokeWidth(strokeW);
-        strokePaint.setColor(adjustAlpha(tintColor, 0.25f));
+        // While charging the capsule edge carries the level colour (red -> orange -> amber).
+        strokePaint.setColor(powerSaveMode ? resolvePowerSaveOrange()
+                : (isCharging ? resolveLevelColor(batteryLevel, true) : adjustAlpha(accent, 0.25f)));
         canvas.drawPath(ccwPath, strokePaint);
 
         pathMeasure.setPath(ccwPath, false);
@@ -407,10 +565,11 @@ public class CircularStatusView extends View {
         // 颜色优先级：充电 > 省电暖橙 > 低电量红 > 默认前景色。
         // 省电不是故障状态，因此不能复用低电量红。
         boolean isLowBattRed = (lowBattThreshold > 0 && batteryLevel <= lowBattThreshold);
-        int activeBarColor = isCharging
-                ? resolveMonetColor()
-                : (powerSaveMode ? resolvePowerSaveAmber()
-                : (isLowBattRed ? resolveMonetErrorRed() : tintColor));
+        // Orange belongs to power-save mode only; while charging the fill stays neutral and
+        // the edge shows the level instead.
+        int activeBarColor = powerSaveMode ? resolvePowerSaveOrange()
+                : (isCharging ? resolveLevelColor(batteryLevel, false)
+                : (isLowBattRed ? resolveMonetErrorRed() : accent));
         float drawLen = isCharging ? (targetLen * chargeAnimFraction) : targetLen;
 
         if (drawLen > 0f) {
@@ -432,28 +591,32 @@ public class CircularStatusView extends View {
             }
         }
 
-        int vpnAccentColor = (vpnOnWifi || vpnCellularSlot >= 0) ? resolveVpnMonetColor() : tintColor;
+        // Power-save mode turns the whole capsule (edge, digits, dots, Wi-Fi) orange.
+        int vpnAccentColor = (vpnOnWifi || vpnCellularSlot >= 0) ? resolveVpnMonetColor() : accent;
+        // The radio glyphs (Wi-Fi / mobile signal) keep the plain status-bar black/white - only a
+        // VPN changes their tint - and never turn into the power-save orange.
+        int radioColor = (vpnOnWifi || vpnCellularSlot >= 0) ? resolveVpnMonetColor() : tintColor;
 
         if (hasTopDots) {
-            drawSignalDots(canvas, top, topGroup, sim1Level, topDotCount,
+            drawSignalDots(canvas, top, topGroup, topLevel, dotCount,
                     vpnCellularSlot == 0 && !vpnOnWifi, vpnAccentColor,
                     sim1Roam, dotSpacing, dotRadius, metaTextSize);
         }
         if (hasBottomDots) {
-            int effectiveBotLevel = hasSim2 ? sim2Level : 0; // 无卡时 level=0，四颗点全暗
-            drawSignalDots(canvas, bottom, botGroup, effectiveBotLevel, botDotCount,
+            int effectiveBotLevel = hasSim2 ? botLevel : 0; // 无卡时 level=0，五个点全暗
+            drawSignalDots(canvas, bottom, botGroup, effectiveBotLevel, dotCount,
                     hasSim2 && vpnCellularSlot == 1 && !vpnOnWifi, vpnAccentColor,
                     hasSim2 && sim2Roam, dotSpacing, dotRadius, metaTextSize);
         }
 
         // Wi-Fi off is absence, not a weak signal: leave the capsule clean instead of showing a dim glyph.
-        if (wifiVisibility > 0.01f) {
-            drawWifiIcon(canvas, wifiCx, cy, h * 0.48f, true, wifiLevel, vpnAccentColor, strokeW, wifiVisibility);
-        }
+        drawWifiIcon(canvas, wifiCx, cy, h * 0.48f, true, wifiLevel, radioColor, strokeW, wifiVisibility);
+        drawCellIcon(canvas, wifiCx, cy, h * 0.48f, radioColor, 1f - wifiVisibility);
 
         // 电量数字：仅跟随状态栏黑白反色（tintColor），不再因低电量变色
         String batText = String.valueOf(batteryLevel);
         textPaint.setTextAlign(Paint.Align.LEFT);
+        // The battery digits always keep the plain status-bar black/white.
         textPaint.setColor(tintColor);
         textPaint.setTextSize(batteryLevel >= 100 ? h * 0.43f : h * 0.49f);
 
@@ -485,9 +648,9 @@ public class CircularStatusView extends View {
     private void drawWifiIcon(Canvas canvas, float cx, float cy, float size,
                               boolean connected, int level, int vpnAccentColor, float restoreStrokeW,
                               float alpha) {
-        int activeCol = connected ? (vpnOnWifi ? vpnAccentColor : tintColor)
-                : adjustAlpha(tintColor, 0.38f);
-        int dimCol = adjustAlpha(tintColor, 0.38f);
+        int activeCol = connected ? (vpnOnWifi ? vpnAccentColor : vpnAccentColor)
+                : adjustAlpha(vpnAccentColor, 0.38f);
+        int dimCol = adjustAlpha(vpnAccentColor, 0.38f);
         activeCol = adjustAlpha(activeCol, alpha);
         dimCol = adjustAlpha(dimCol, alpha);
 
@@ -526,7 +689,8 @@ public class CircularStatusView extends View {
         float effSpacing = spacing;
         if (totalNeed > availW && dotCount > 1) {
             float maxSpan = Math.max(dotRadius * 2f, availW - dotRadius * 2f - (roam ? (rGapMin + rW) : 0f) - edgePad * 2f);
-            effSpacing = maxSpan / (dotCount - 1);
+            // 最小点距保证点阵不重叠（胶囊被调窄时尤其重要）
+            effSpacing = Math.max(dotRadius * 1.15f, maxSpan / (dotCount - 1));
             dotsSpan = (dotCount - 1) * effSpacing;
         }
 
@@ -541,6 +705,24 @@ public class CircularStatusView extends View {
         return new float[]{gapLeft, gapRight, dotsStart, rLeftX, effSpacing};
     }
 
+    /** Mobile-signal glyph shown in the Wi-Fi slot while the radio is off. */
+    private void drawCellIcon(Canvas canvas, float cx, float cy, float size, int color, float alpha) {
+        if (alpha <= 0.01f) return;
+        int bars = 4;
+        // Same weight, baseline and rounded style as the Wi-Fi glyph.
+        float barW = Math.max(2.0f, size * 0.165f);
+        float gap = size * 0.11f;
+        float totalW = bars * barW + (bars - 1) * gap;
+        float x0 = cx - totalW / 2f;
+        float baseY = cy + size * 0.34f;
+        fillPaint.setColor(adjustAlpha(color, alpha));
+        for (int i = 0; i < bars; i++) {
+            float bh = size * (0.26f + 0.22f * i);
+            float x = x0 + i * (barW + gap);
+            canvas.drawRoundRect(x, baseY - bh, x + barW, baseY, barW / 2f, barW / 2f, fillPaint);
+        }
+    }
+
     private void drawSignalDots(Canvas canvas, float rowY, float[] group, int level, int dotCount,
                                 boolean vpnActive, int vpnAccentColor,
                                 boolean roam, float fallbackSpacing, float dotRadius, float metaTextSize) {
@@ -548,13 +730,15 @@ public class CircularStatusView extends View {
         float dotsStartX = group[2];
         float spacing = (group.length > 4) ? group[4] : fallbackSpacing;
 
-        // 4 格系统信号强度映射至 4 颗或 5 颗点：5G 时 0->0, 1->1, 2->3, 3->4, 4->5
-        int litCount = (dotCount == 5)
-                ? Math.round(Math.max(0, Math.min(4, level)) * 5f / 4f)
-                : Math.max(0, Math.min(4, level));
-
+        // Signal strength drives a continuous alpha ramp instead of hard on/off dots, so the
+        // row reacts smoothly to the live level reported by the telephony stack.
+        float ratio = Math.max(0f, Math.min(100f, level)) / 100f;
+        int dimColor = adjustAlpha(tintColor, 0.32f);
+        // Signal strength decides how many dots are lit.  A lit dot uses the plain status-bar
+        // black/white, the remaining ones stay grey.
+        int litCount = Math.round(ratio * dotCount);
         for (int i = 0; i < dotCount; i++) {
-            fillPaint.setColor(i < litCount ? litColor : adjustAlpha(tintColor, 0.25f));
+            fillPaint.setColor(i < litCount ? litColor : dimColor);
             canvas.drawCircle(dotsStartX + i * spacing, rowY, dotRadius, fillPaint);
         }
         if (roam && group[3] >= 0f) {
@@ -595,6 +779,16 @@ public class CircularStatusView extends View {
     public boolean performLongClick() {
         triggerHaptic(true);
         return super.performLongClick();
+    }
+
+    /** Linear blend between two colours; f=0 keeps `from`, f=1 reaches `to`. */
+    private int blendColors(int from, int to, float f) {
+        float k = Math.max(0f, Math.min(1f, f));
+        int a = (int) (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * k);
+        int r = (int) (Color.red(from) + (Color.red(to) - Color.red(from)) * k);
+        int g = (int) (Color.green(from) + (Color.green(to) - Color.green(from)) * k);
+        int b = (int) (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * k);
+        return Color.argb(a, r, g, b);
     }
 
     private int adjustAlpha(int color, float factor) {

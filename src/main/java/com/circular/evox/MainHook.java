@@ -76,6 +76,14 @@ public class MainHook implements IXposedHookLoadPackage {
             sConfig.toastEnabled = xsp.getBoolean(GestureConfig.KEY_TOAST_ENABLED, true);
             sConfig.lowBattThreshold = GestureConfig.clampThreshold(
                     xsp.getInt(GestureConfig.KEY_LOW_BATT_THRESHOLD, GestureConfig.DEFAULT_LOW_BATT_THRESHOLD));
+            try {
+                sConfig.capsuleWidthDp = GestureConfig.clampWidthDp(
+                        xsp.getFloat(GestureConfig.KEY_CAPSULE_WIDTH_DP, GestureConfig.DEFAULT_CAPSULE_WIDTH_DP));
+                sConfig.capsuleHeightDp = GestureConfig.clampHeightDp(
+                        xsp.getFloat(GestureConfig.KEY_CAPSULE_HEIGHT_DP, GestureConfig.DEFAULT_CAPSULE_HEIGHT_DP));
+            } catch (Throwable t) {
+                XposedBridge.log("CapsuleBar 读取胶囊尺寸失败，回退默认: " + t);
+            }
         } catch (Throwable t) {
             XposedBridge.log("CapsuleBar XSharedPreferences fallback defaults: " + t);
         }
@@ -85,6 +93,8 @@ public class MainHook implements IXposedHookLoadPackage {
         boolean haptic = sConfig.hapticEnabled;
         boolean hasGesture = sConfig.hasAnyGesture();
         int lowThresh = sConfig.lowBattThreshold;
+        final float capW = sConfig.capsuleWidthDp;
+        final float capH = sConfig.capsuleHeightDp;
         List<CircularStatusView> alive = new ArrayList<>();
         synchronized (sActiveViews) {
             sActiveViews.removeIf(r -> r.get() == null);
@@ -97,6 +107,7 @@ public class MainHook implements IXposedHookLoadPackage {
             v.post(() -> {
                 v.hapticEnabled = haptic;
                 v.hasGestureActive = hasGesture;
+                v.setSize(capW, capH);
                 if (v.lowBattThreshold != lowThresh) {
                     v.lowBattThreshold = lowThresh;
                     v.invalidate();
@@ -964,6 +975,7 @@ public class MainHook implements IXposedHookLoadPackage {
         circularView.hapticEnabled = sConfig.hapticEnabled;
         circularView.hasGestureActive = sConfig.hasAnyGesture();
         circularView.lowBattThreshold = sConfig.lowBattThreshold;
+        circularView.setSize(sConfig.capsuleWidthDp, sConfig.capsuleHeightDp);
 
         // 单击手势
         circularView.setOnClickListener(v -> GestureExecutor.execute(
@@ -1049,7 +1061,18 @@ public class MainHook implements IXposedHookLoadPackage {
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
                     int rssi = caps.getSignalStrength();
-                    int lvl = (rssi != SignalStrength.INVALID) ? wm.calculateSignalLevel(rssi) : 4;
+                    // continuous 0..100 so the dots react smoothly instead of stepping 0..4
+                    // getSignalStrength() is a 0..100 level on recent releases but dBm on older
+                    // ones, so both forms have to be accepted.
+                    int raw = caps.getSignalStrength();
+                    int lvl;
+                    if (raw == SignalStrength.INVALID) {
+                        lvl = 0;
+                    } else if (raw >= 0 && raw <= 100) {
+                        lvl = raw;
+                    } else {
+                        lvl = Math.max(0, Math.min(100, wm.calculateSignalLevel(raw) * 25));
+                    }
                     view.post(() -> view.setWifiState(true, lvl));
                 }
                 @Override
@@ -1148,10 +1171,34 @@ public class MainHook implements IXposedHookLoadPackage {
             // 4. 动态 SIM 卡与实时信号/制式（4点=4G / 5点=5G）追踪
             SubscriptionManager sm = (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
             TelephonyManager tm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
-            SignalTracker tracker = new SignalTracker(context, sm, tm, view);
-            tracker.register();
+            try {
+                SignalTracker tracker = new SignalTracker(context, sm, tm, view);
+                tracker.register();
+            } catch (Throwable t) {
+                XposedBridge.log("CapsuleBar tracker fail: " + t);
+            }
         } catch (Throwable t) {
             XposedBridge.log("CapsuleBar 数据绑定异常: " + t.getMessage());
+        }
+    }
+
+    /** Converts a SignalStrength report into a 0..100 percentage. */
+    private static int toPercent(SignalStrength sig) {
+        try {
+            List<CellSignalStrength> bars = sig.getCellSignalStrengths();
+            int best = 0;
+            if (bars != null) {
+                for (CellSignalStrength b : bars) {
+                    int asu = b.getAsuLevel();
+                    if (asu >= 0 && asu <= 100 && asu > best) best = asu;
+                    int coarse = Math.max(0, Math.min(4, b.getLevel())) * 25;
+                    if (coarse > best) best = coarse;
+                }
+            }
+            if (best <= 0) best = Math.max(0, Math.min(4, sig.getLevel())) * 25;
+            return Math.max(0, Math.min(100, best));
+        } catch (Throwable t) {
+            return 0;
         }
     }
 
@@ -1219,6 +1266,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.log("CapsuleBar 获取 SIM 列表异常: " + t.getMessage());
             }
 
+            XposedBridge.log("CapsuleBar SIM list size=" + (subs == null ? -1 : subs.size()));
             if (subs == null || subs.isEmpty()) {
                 view.post(() -> {
                     // 无卡时 sim1/sim2 均置 -1，CircularStatusView 自动在底边保留 4 个变暗的点
@@ -1292,8 +1340,9 @@ public class MainHook implements IXposedHookLoadPackage {
                 try { roaming = ss.getRoaming(); } catch (Throwable ignored) {}
             }
             if (sig != null) {
-                lastLevel = Math.max(0, Math.min(4, sig.getLevel()));
+                lastLevel = toPercent(sig);
             }
+            XposedBridge.log("CapsuleBar cell slot=" + slotIdx + " level=" + lastLevel + " inService=" + inService);
             dispatchLevel();
             dispatchMeta();
         }
@@ -1311,7 +1360,7 @@ public class MainHook implements IXposedHookLoadPackage {
         @Override
         public void onSignalStrengthsChanged(SignalStrength signalStrength) {
             if (signalStrength != null) {
-                lastLevel = Math.max(0, Math.min(4, signalStrength.getLevel()));
+                lastLevel = toPercent(signalStrength);
             }
             dispatchLevel();
         }
@@ -1321,7 +1370,6 @@ public class MainHook implements IXposedHookLoadPackage {
             try {
                 int nt = info.getNetworkType();
                 int ov = info.getOverrideNetworkType();
-                // 兼容 5G SA (NETWORK_TYPE_NR) 与 5G NSA / 5G+ (OVERRIDE_NETWORK_TYPE_NR_NSA / NR_ADVANCED)
                 boolean nr = (nt == TelephonyManager.NETWORK_TYPE_NR)
                         || (ov == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA)
                         || (ov == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED);
@@ -1352,11 +1400,11 @@ public class MainHook implements IXposedHookLoadPackage {
         }
 
         private void dispatchLevel() {
-            final int effectiveLevel = inService ? lastLevel : 0;
+            final int effectiveLevel = lastLevel;   // a reported bar already means there is signal
             view.post(() -> {
                 if (slotIdx == 0) {
                     view.sim1Level = effectiveLevel;
-                } else if (view.sim2Level >= 0) {
+                } else {
                     view.sim2Level = effectiveLevel;
                 }
                 view.invalidate();

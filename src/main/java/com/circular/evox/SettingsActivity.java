@@ -40,6 +40,9 @@ import java.util.List;
  */
 public class SettingsActivity extends Activity {
 
+    /** 预览按 2 倍放大渲染胶囊，便于观察细节。 */
+    private static final float PREVIEW_SCALE = 2f;
+
     private SharedPreferences prefs;
     private final GestureConfig config = new GestureConfig();
 
@@ -60,6 +63,12 @@ public class SettingsActivity extends Activity {
 
     private TextView lowBattValue;
     private SeekBar lowBattSeekBar;
+
+    private TextView capWidthValue;
+    private SeekBar capWidthSeekBar;
+    private TextView capHeightValue;
+    private SeekBar capHeightSeekBar;
+    private CircularStatusView previewCapsule;
 
     private Switch hapticSwitch;
     private Switch toastSwitch;
@@ -183,6 +192,16 @@ public class SettingsActivity extends Activity {
         config.toastEnabled = prefs.getBoolean(GestureConfig.KEY_TOAST_ENABLED, true);
         config.lowBattThreshold = GestureConfig.clampThreshold(
                 prefs.getInt(GestureConfig.KEY_LOW_BATT_THRESHOLD, GestureConfig.DEFAULT_LOW_BATT_THRESHOLD));
+        try {
+            config.capsuleWidthDp = GestureConfig.clampWidthDp(
+                    prefs.getFloat(GestureConfig.KEY_CAPSULE_WIDTH_DP, GestureConfig.DEFAULT_CAPSULE_WIDTH_DP));
+            config.capsuleHeightDp = GestureConfig.clampHeightDp(
+                    prefs.getFloat(GestureConfig.KEY_CAPSULE_HEIGHT_DP, GestureConfig.DEFAULT_CAPSULE_HEIGHT_DP));
+        } catch (Throwable t) {
+            // 旧版本可能以其它类型写入同名键，回退默认尺寸
+            config.capsuleWidthDp = GestureConfig.DEFAULT_CAPSULE_WIDTH_DP;
+            config.capsuleHeightDp = GestureConfig.DEFAULT_CAPSULE_HEIGHT_DP;
+        }
     }
 
     private void saveAndBroadcast() {
@@ -196,6 +215,8 @@ public class SettingsActivity extends Activity {
                 .putBoolean(GestureConfig.KEY_HAPTIC_ENABLED, config.hapticEnabled)
                 .putBoolean(GestureConfig.KEY_TOAST_ENABLED, config.toastEnabled)
                 .putInt(GestureConfig.KEY_LOW_BATT_THRESHOLD, config.lowBattThreshold)
+                .putFloat(GestureConfig.KEY_CAPSULE_WIDTH_DP, GestureConfig.clampWidthDp(config.capsuleWidthDp))
+                .putFloat(GestureConfig.KEY_CAPSULE_HEIGHT_DP, GestureConfig.clampHeightDp(config.capsuleHeightDp))
                 .apply();
 
         Intent intent = new Intent(GestureConfig.ACTION_CONFIG_CHANGED);
@@ -246,7 +267,7 @@ public class SettingsActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("状态栏聚合胶囊手势与显示设置 · v47");
+        subtitle.setText("状态栏聚合胶囊手势与显示设置 · v49");
         subtitle.setTextColor(colorTextSecondary);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         LinearLayout.LayoutParams subLp = matchWrap();
@@ -300,6 +321,78 @@ public class SettingsActivity extends Activity {
         // 显示与低电阈值分组
         root.addView(createSectionHeader("显示与交互"), sectionLp());
         LinearLayout prefCard = createCard();
+
+        // 胶囊尺寸（宽 / 高）——内部所有元素按比例缩放
+        LinearLayout sizeHeader = new LinearLayout(this);
+        sizeHeader.setOrientation(LinearLayout.HORIZONTAL);
+        sizeHeader.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView sizeTitle = new TextView(this);
+        sizeTitle.setText("胶囊尺寸");
+        sizeTitle.setTextColor(colorTextPrimary);
+        sizeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        sizeTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        sizeHeader.addView(sizeTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button sizeResetBtn = createPillButton("重置尺寸");
+        sizeResetBtn.setOnClickListener(v -> {
+            config.capsuleWidthDp = GestureConfig.DEFAULT_CAPSULE_WIDTH_DP;
+            config.capsuleHeightDp = GestureConfig.DEFAULT_CAPSULE_HEIGHT_DP;
+            saveAndBroadcast();
+            Toast.makeText(this, "胶囊尺寸已重置为默认", Toast.LENGTH_SHORT).show();
+        });
+        sizeHeader.addView(sizeResetBtn);
+        prefCard.addView(sizeHeader, matchWrap());
+
+        TextView sizeDesc = new TextView(this);
+        sizeDesc.setText("调整状态栏胶囊的宽度与高度（单位 dp），修改后即时生效；电量条、信号点阵与图标按比例缩放。");
+        sizeDesc.setTextColor(colorTextSecondary);
+        sizeDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams sizeDescLp = matchWrap();
+        sizeDescLp.topMargin = dp(2);
+        sizeDescLp.bottomMargin = dp(6);
+        prefCard.addView(sizeDesc, sizeDescLp);
+
+        capWidthValue = new TextView(this);
+        capWidthValue.setTextColor(colorAccent);
+        capWidthValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        capWidthValue.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        capWidthSeekBar = new SeekBar(this);
+        capWidthSeekBar.setMax(Math.round(GestureConfig.MAX_CAPSULE_WIDTH_DP - GestureConfig.MIN_CAPSULE_WIDTH_DP));
+        capWidthSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                config.capsuleWidthDp = GestureConfig.MIN_CAPSULE_WIDTH_DP + progress;
+                capWidthValue.setText(formatSize(config.capsuleWidthDp));
+                updatePreview();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { saveAndBroadcast(); }
+        });
+        prefCard.addView(createSliderRow("宽度", capWidthValue, capWidthSeekBar));
+
+        capHeightValue = new TextView(this);
+        capHeightValue.setTextColor(colorAccent);
+        capHeightValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        capHeightValue.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        capHeightSeekBar = new SeekBar(this);
+        capHeightSeekBar.setMax(Math.round(
+                (GestureConfig.MAX_CAPSULE_HEIGHT_DP - GestureConfig.MIN_CAPSULE_HEIGHT_DP) * 2f));
+        capHeightSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                config.capsuleHeightDp = GestureConfig.MIN_CAPSULE_HEIGHT_DP + progress / 2f;
+                capHeightValue.setText(formatSize(config.capsuleHeightDp));
+                updatePreview();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { saveAndBroadcast(); }
+        });
+        prefCard.addView(createSliderRow("高度", capHeightValue, capHeightSeekBar));
+
+        prefCard.addView(createDivider());
 
         // 低电量红条阈值设置
         LinearLayout lowBattHeader = new LinearLayout(this);
@@ -367,6 +460,7 @@ public class SettingsActivity extends Activity {
         infoText.setText("• Wi‑Fi：已连接时显示，关闭或断开后不占用胶囊内的视觉空间。\n"
                 + "• 电量条与数字：充电时以系统取色连续延伸；省电模式显示暖橙黄色；低于自定义阈值时显示红色。电量数字始终随状态栏黑白反色。\n"
                 + "• 虚拟专用网络连接指示：在线时自动将对应通道的 Wi‑Fi 或蜂窝信号点阵染为系统取色，并隐藏原生状态栏钥匙图标。\n"
+                + "• 胶囊尺寸：可在「显示与交互」中调整宽高，内部元素等比缩放。\n"
                 + "• 快捷磁贴联动：将手势设为「改变指定快捷磁贴状态」即可自动读取快捷面板磁贴或手动指定 Spec。");
         infoText.setTextColor(colorTextSecondary);
         infoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -380,7 +474,7 @@ public class SettingsActivity extends Activity {
         resetLp.topMargin = dp(16);
         resetBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("恢复默认设置")
-                .setMessage("将重置为：单击开关移动数据、长按开关省电模式、低电量红条阈值 20%，并开启触感与提示。")
+                .setMessage("将重置为：单击开关移动数据、长按开关省电模式、低电量红条阈值 20%、胶囊尺寸 50 x 22.5dp，并开启触感与提示。")
                 .setPositiveButton("确定", (d, w) -> {
                     config.tapAction = GestureConfig.DEFAULT_TAP_ACTION;
                     config.tapTileSpec = "";
@@ -389,6 +483,8 @@ public class SettingsActivity extends Activity {
                     config.longTileSpec = "";
                     config.longTileLabel = "";
                     config.lowBattThreshold = GestureConfig.DEFAULT_LOW_BATT_THRESHOLD;
+                    config.capsuleWidthDp = GestureConfig.DEFAULT_CAPSULE_WIDTH_DP;
+                    config.capsuleHeightDp = GestureConfig.DEFAULT_CAPSULE_HEIGHT_DP;
                     config.hapticEnabled = true;
                     config.toastEnabled = true;
                     saveAndBroadcast();
@@ -431,6 +527,50 @@ public class SettingsActivity extends Activity {
         return v <= 0 ? "已关闭" : (v + "%");
     }
 
+    /** 一行「标题 + 滑块 + 数值」的尺寸调节行。 */
+    private LinearLayout createSliderRow(String label, TextView valueView, SeekBar bar) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(colorTextPrimary);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        row.addView(tv, new LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        barLp.leftMargin = dp(4);
+        barLp.rightMargin = dp(8);
+        row.addView(bar, barLp);
+
+        row.addView(valueView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private String formatSize(float v) {
+        if (Math.abs(v - Math.round(v)) < 0.05f) {
+            return Math.round(v) + " dp";
+        }
+        return (Math.round(v * 10f) / 10f) + " dp";
+    }
+
+    /** 让设置页预览跟随当前尺寸（按 PREVIEW_SCALE 放大）。 */
+    private void updatePreview() {
+        if (previewCapsule == null) return;
+        float w = config.capsuleWidthDp * PREVIEW_SCALE;
+        float h = config.capsuleHeightDp * PREVIEW_SCALE;
+        previewCapsule.setSize(w, h);
+        ViewGroup.LayoutParams lp = previewCapsule.getLayoutParams();
+        if (lp != null) {
+            lp.width = dp(Math.round(w));
+            lp.height = dp(Math.round(h));
+            previewCapsule.setLayoutParams(lp);
+        }
+    }
+
     private View createCapsulePreview() {
         LinearLayout preview = createCard();
 
@@ -449,17 +589,18 @@ public class SettingsActivity extends Activity {
         stripLp.topMargin = dp(10);
         statusStrip.setLayoutParams(stripLp);
 
-        CircularStatusView capsule = new CircularStatusView(this);
-        capsule.widthDp = 100f;
-        capsule.heightDp = 45f;
-        capsule.tintColor = Color.WHITE;
-        capsule.setBatteryLevel(68);
-        capsule.setWifiState(true, 4);
-        capsule.sim1Level = 4;
-        capsule.sim2Level = 3;
-        capsule.sim1Is5G = true;
-        FrameLayout.LayoutParams capsuleLp = new FrameLayout.LayoutParams(dp(100), dp(45), Gravity.CENTER);
-        statusStrip.addView(capsule, capsuleLp);
+        previewCapsule = new CircularStatusView(this);
+        previewCapsule.tintColor = Color.WHITE;
+        previewCapsule.setBatteryLevel(68);
+        previewCapsule.setWifiState(true, 4);
+        previewCapsule.sim1Level = 4;
+        previewCapsule.sim2Level = 3;
+        previewCapsule.sim1Is5G = true;
+        previewCapsule.setSize(config.capsuleWidthDp * PREVIEW_SCALE, config.capsuleHeightDp * PREVIEW_SCALE);
+        FrameLayout.LayoutParams capsuleLp = new FrameLayout.LayoutParams(
+                dp(Math.round(config.capsuleWidthDp * PREVIEW_SCALE)),
+                dp(Math.round(config.capsuleHeightDp * PREVIEW_SCALE)), Gravity.CENTER);
+        statusStrip.addView(previewCapsule, capsuleLp);
         preview.addView(statusStrip);
 
         TextView hint = new TextView(this);
@@ -707,6 +848,14 @@ public class SettingsActivity extends Activity {
 
         lowBattSeekBar.setProgress(config.lowBattThreshold);
         lowBattValue.setText(formatThreshold(config.lowBattThreshold));
+
+        capWidthSeekBar.setProgress(Math.round(
+                GestureConfig.clampWidthDp(config.capsuleWidthDp) - GestureConfig.MIN_CAPSULE_WIDTH_DP));
+        capWidthValue.setText(formatSize(config.capsuleWidthDp));
+        capHeightSeekBar.setProgress(Math.round(
+                (GestureConfig.clampHeightDp(config.capsuleHeightDp) - GestureConfig.MIN_CAPSULE_HEIGHT_DP) * 2f));
+        capHeightValue.setText(formatSize(config.capsuleHeightDp));
+        updatePreview();
 
         hapticSwitch.setChecked(config.hapticEnabled);
         toastSwitch.setChecked(config.toastEnabled);
